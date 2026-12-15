@@ -1,0 +1,33 @@
+name: Publish checked APK
+on:
+  push:
+    branches: [main]
+    paths: ['builds/*/F1-Tracker-*.apk']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for folder in builds/*; do
+            version=${folder##*/}
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            cd "$GITHUB_WORKSPACE/$folder"
+            file="F1-Tracker-$version.apk"
+            sha256sum -c "$file.sha256"
+            signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+            "$signer" verify --print-certs "$file" | grep -F 'certificate SHA-256 digest: 735fa66abe2d8699d709359db2314e0a1d7db4f9923c947420f03737a4c3c2c3'
+            if gh release view "v$version" --json isDraft --jq '.isDraft' | grep -qx false; then continue; fi
+            gh release view "v$version" || gh release create "v$version" --draft --title "F1 Tracker $version" --notes-file notes.md
+            gh release upload "v$version" "$file" "$file.sha256" --clobber
+            digest=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"v$version\") | .assets[] | select(.name == \"$file\") | .digest")
+            [[ "$digest" == "sha256:$(cut -d' ' -f1 "$file.sha256")" ]]
+            gh release edit "v$version" --draft=false --latest
+          done
